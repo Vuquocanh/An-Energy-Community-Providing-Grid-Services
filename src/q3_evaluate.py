@@ -11,8 +11,9 @@ readings of one price vector are therefore reported:
     "vertex"      the schedule the LP solver happens to return (neither reading; arbitrary);
     "optimistic"  the element of the best-response sets with the lowest community cost (what the single-level DP/SDP
                   assumes): members' costs fixed at their optima, then the DP objective minimised, one LP;
-    "pessimistic" an attainable adversarial element: from the optimistic reading, maximise the joint import in the hours
-                  where the cap binds, one more LP;
+    "pessimistic" the element of the best-response sets with the HIGHEST community cost (the pessimistic bilevel
+                  reading: members break every tie against the manager); the meter made exact with binaries, one
+                  small MIP (closes in < 1 s on the base community);
     import range  per hour, the smallest and largest community import over the best-response sets (24 x 2 LPs); the
                   pessimistic exceedance bound is sum_t (max import_t - cap_t)^+.
 
@@ -123,17 +124,27 @@ def _members_best_response(prices: np.ndarray, com: CommunityData, end_soc_mode:
         q, J = _read()
         out.update({"q": q, "J": J, "tie_break": "optimistic"})
         if tie_break == "pessimistic":
-            # pessimistic: one joint schedule that maximises the import in the hours where the cap binds (or is
-            # exceeded) under the optimistic reading; an attainable adversarial element, not the per-hour bound
-            q_opt_tot = sum(q.values())
-            binding = [t for t in T if q_opt_tot[t] >= cap[t] - 1e-6]
-            if binding:
-                m.setObjective(gp.quicksum(q_tot[t] for t in binding), GRB.MAXIMIZE)
-                m.optimize()
-                if m.Status != GRB.OPTIMAL:
-                    raise RuntimeError(f"pessimistic tie-break failed with status {m.Status}")
-                q, J = _read()
-            out.update({"q": q, "J": J, "tie_break": "pessimistic", "binding_hours": binding})
+            # pessimistic: the element of the best-response sets with the HIGHEST community cost (the pessimistic
+            # bilevel reading). The meter relaxations of stage 2 (imp - exp = q, exc >= imp - cap) are exact only
+            # under minimisation; for the maximisation they are made exact with binaries and an explicit big-M:
+            # b_t = 1 import hour (no export), z_t = 1 hour above the cap (exc = imp - cap), else exc = 0.
+            Mq = float(sum(d.load_max_kWh + (d.battery_max_charge_kW or 0.0) for d in com.members)) + 1.0
+            b = m.addVars(T, vtype=GRB.BINARY, name="import_hour")
+            z = m.addVars(T, vtype=GRB.BINARY, name="above_cap")
+            for t in T:
+                m.addConstr(imp[t] <= Mq * b[t], name=f"imp_mode_{t}")
+                m.addConstr(exp[t] <= Mq * (1 - b[t]), name=f"exp_mode_{t}")
+                m.addConstr(exc[t] <= imp[t] - cap[t] + Mq * (1 - z[t]), name=f"exc_up_{t}")
+                m.addConstr(exc[t] <= Mq * z[t], name=f"exc_zero_{t}")
+                m.addConstr(imp[t] - cap[t] <= Mq * z[t], name=f"exc_sign_{t}")
+            m.Params.TimeLimit = 120
+            m.Params.MIPGap = 1e-3
+            m.setObjective(community_cost, GRB.MAXIMIZE)
+            m.optimize()
+            if m.SolCount == 0:
+                raise RuntimeError(f"pessimistic tie-break found no solution (status {m.Status})")
+            q, J = _read()
+            out.update({"q": q, "J": J, "tie_break": "pessimistic", "pess_gap": float(m.MIPGap), "pess_status": int(m.Status)})
         # the meter variables stay in the model: they do not restrict q_tot, so the range stage is unaffected
 
     if with_range:

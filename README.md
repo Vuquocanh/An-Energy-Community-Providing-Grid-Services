@@ -477,7 +477,7 @@ reproduces `DynamicPricingModel` (same objective and prices).
 prices, meter, DSO bill, payments, budget, IR against min(cost_R, cost_I) of that scenario. Because every
 welfare-optimal price sits on a member's indifference threshold, the best responses are sets, and one price vector
 has several readings: `tie_break="optimistic"` (lowest community cost over the best-response sets, what the pricing
-model assumes), `"pessimistic"` (largest import in the binding hours), `"vertex"` (the solver's). `with_range=True`
+model assumes), `"pessimistic"` (highest community cost over the best-response sets), `"vertex"` (the solver's). `with_range=True`
 reports the hourly range of the net import. Sizes: 3 336 binaries and about 13 000 constraints per scenario (base
 community); N = 5 solves in minutes at a 0.5 % gap, N = 10 (33 360 binaries) does not close 3 % in an hour, and a
 warm start cannot be carried across N because budget balance in expectation is tied to the scenario set.
