@@ -402,7 +402,7 @@ A model built on the class that has integer variables gets the same tables, with
 
 * R against the reference values of `dso_contract_params.json`: the cost on d1-d7 (the daily import may differ slightly from the file: R has alternative optima, with the same cost);
 * R and I: the joint model equals the members solved one by one;
-* I with beta = 0 and no cap equals R (limit case);
+* I with beta = 0 and no cap equals R (limit case); C with beta = 0 and no cap is cheaper than R by the value of netting behind the shared meter (it equals R only with every member metered on its own, which is R);
 * the exceedance variables of I and C equal max(0, import - cap); the balance at the community meter of C holds;
 * C <= I under the same contract; C at the cap in 18 hours of d1 (assignment text);
 * the manager's surplus in the settlement of C equals the cap rent sum_t dual_cap_t x cap_t (complementary slackness).

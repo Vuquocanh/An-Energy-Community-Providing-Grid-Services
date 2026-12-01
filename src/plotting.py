@@ -960,20 +960,20 @@ def plot_day_data(com: CommunityData, save_to: Path | str | None = None) -> plt.
     p, tau, beta = com.energy_price, com.import_tariff, com.contract.tariff_discount_ratio
     fig, (ax1, ax2) = plt.subplots(2, 1, figsize=(10, 6), sharex=True)
 
-    ax1.step(h, p, where="mid", color=INK, lw=2, label="Day-ahead price p")
-    ax1.step(h, p + tau, where="mid", color=SETUP_COLOR["R"], lw=2, label="Import price, no contract")
+    ax1.step(h, p, where="mid", color=INK, lw=2, label="day-ahead price p")
+    ax1.step(h, p + tau, where="mid", color=SETUP_COLOR["R"], lw=2, label="import price, no contract")
     ax1.step(h, p + (1 - beta) * tau, where="mid", color=SETUP_COLOR["C"], lw=2,
-             label="Import price below the cap, contract")
-    ax1.set(ylabel="Price (DKK/kWh)")
+             label="import price below the cap, contract")
+    ax1.set(ylabel="price (DKK/kWh)")
     ax1.legend(fontsize=8, loc="upper left")
     _style(ax1)
 
     ax2.step(h, sum(m.reference_load for m in com.members), where="mid", color=SOURCE_COLOR["L2"], lw=2,
-             label="Reference load, all members")
+             label="reference load, all members")
     ax2.step(h, sum(m.pv_available for m in com.members), where="mid", color=SOURCE_COLOR["pv"], lw=2,
              label="PV available, all systems")
-    ax2.step(h, com.contract.capacity_limit_kW, where="mid", color=INK, lw=1.2, ls="--", label="Cap")
-    ax2.set(xlabel="Hour", ylabel="Power (kW)", xticks=range(0, 24, 2))
+    ax2.step(h, com.contract.capacity_limit_kW, where="mid", color=INK, lw=1.2, ls="--", label="cap")
+    ax2.set(xlabel="hour", ylabel="power (kW)", xticks=range(0, 24, 2))
     ax2.legend(fontsize=8, loc="upper left")
     _style(ax2)
     return _finish(fig, save_to)
