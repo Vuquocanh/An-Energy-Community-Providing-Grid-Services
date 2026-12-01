@@ -282,7 +282,7 @@ def run_q2_sensitivity_sweep(community_name: str = "base", day: str = "d1",
             m_bb.m.dispose()
             continue
 
-        status_ir, cost_ir, slack_ir, n_block = "not solved", float("nan"), float("nan"), 0
+        status_ir, cost_ir, slack_ir, n_block = "not solved", float("nan"), float("nan"), float("nan")
         blockers: dict[str, float] = {}
         m_ir, res_ir = _build_and_solve(com_mod, "BB_IR", benchmarks, time_limit,
                                         warm_from=m_bb, mip_focus=1, big_m=big_m, mip_gap=mip_gap)

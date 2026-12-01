@@ -434,28 +434,36 @@ The manager posts one internal price `x_t` per hour and the members best-respond
 reformulated as a single MILP:
 
 * each member's lower-level LP is replaced by its complete KKT system, every complementarity is linearised by a
-  Big-M (`--big-m`, DKK/kWh; it must exceed every dual variable), and the meter flows carry an SOS1 so that import
-  and export never overlap;
-* the payment `sum_t x_t q_i,t` is bilinear, so it is replaced by the lower level's dual objective (strong duality);
+  Big-M (`--big-m`, DKK/kWh; it must exceed every dual variable and every primal slack it pairs with), and the
+  meter exceedance is the continuous `e_t >= P_t - cap_t`, `e_t >= 0`, checked a posteriori; `exact_exceedance=True`
+  adds one binary and one SOS1 per hour and forces `e_t = max(0, P_t - cap_t)`;
+* the payment `sum_t x_t n_i,t` is bilinear, so it is replaced by the lower level's dual objective (strong duality);
 * the mandatory decomposition is one `mode` per step (`MODES`): `cap_only` (welfare only) -> `BB` (budget balance:
-  what the manager collects equals its DSO cost) -> `BB_IR` (+ individual rationality: no member worse off than in
-  R). When `BB_IR` is infeasible or the MILP does not finish, `soft_ir` reports the minimum compensation and the
-  blocking members, and `extended` restores IR with lump-sum transfers `delta_i`;
-* `allow_price_discrimination=True` replaces `x_t` by `x_{i,t}`, the counterfactual that prices the cost of uniformity.
+  what the manager collects equals its DSO cost) -> `BB_IR` (+ individual rationality: no member worse off than the
+  better of R and I). When `BB_IR` is infeasible or the MILP does not finish, `soft_ir` reports the penalized slack
+  of the reported incumbent and the blocking members, and `extended` restores IR with lump-sum transfers `delta_i`;
+* `allow_price_discrimination=True` replaces `x_t` by `x_{i,t}`, the counterfactual that prices the cost of uniformity;
+* the price rule is `minmax` by default: after the welfare solve the complementarity binaries are fixed and the
+  objective is preserved within `lex_tol`; two LPs then choose, among the supporting prices, the ones closest to the
+  meter band `[p_t - (1-beta) tau_exp, p_t + (1-beta) tau_imp]` (largest deviation first, then the sum of the
+  deviations). `price_rule='robust'` first maximises the dual margins (strict complementarity) and then applies the
+  band rule.
 
 Every run is checked a posteriori by `DynamicPricingModel.validate_solution` (`src/validation.py`): it re-solves every
 member's LP from scratch and verifies that the reported dispatch is really a best response and that the
-dual-derived payments equal `sum_t x_t q_i,t`. `analyze_indifference_risk` reports, per member, how wide its set of
+dual-derived payments equal `sum_t x_t n_i,t`. `analyze_indifference_risk` reports, per member, how wide its set of
 best responses is at the posted prices (the *indifference* discussion of the question); the manager is optimistic if
 it anticipates one element of that set.
 
 **Question 2 metrics** (`src/metrics.py`, DKK/day): `welfare_recovery` = (Cost_R - Cost_MP) / (Cost_R - Cost_C), in %,
 100 % = the welfare of direct control C; the efficiency cost of a requirement is Cost(step) - Cost(previous step);
 the budget balance compares the payments collected with the manager's DSO cost; the blocking members are those with
-a negative gain against R. `q2_3step_summary_<day>.csv` collects them per step.
+a negative gain against the better of R and I. `q2_3step_summary_<day>.csv` collects them per step.
 
 Time limits: `--q2-time-limit` (BB+IR and soft-IR, default 420 s) and `--sweep-time-limit` (each MILP of the sweep,
-default 60 s); `--mip-gap` is the relative MIP gap (default 1e-4).
+
+default 120 s); `--mip-gap` is the relative MIP gap (default 1e-4).
+
 
 ### 7.2 Question 3: pricing under uncertain preferences (`src/model_q3_sdp.py`, `src/q3_evaluate.py`)
 

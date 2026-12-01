@@ -773,7 +773,7 @@ def plot_q2_cap_sensitivity(
 
     if "cost_soft_ir_DKK" in df_cap_sens.columns:
         ax1.plot(x, df_cap_sens["cost_soft_ir_DKK"], "d:", color="#9467bd",
-                 label=r"Soft IR, minimum compensation ($M_{\mathrm{soft}}^P$)", linewidth=1.6)
+                 label=r"Soft IR relaxation ($M_{\mathrm{soft}}^P$)", linewidth=1.6)
 
     infeasible_mask = ~df_cap_sens["is_BB_IR_feasible"].astype(bool)
     if infeasible_mask.any():
@@ -795,7 +795,7 @@ def plot_q2_cap_sensitivity(
 
     if "total_ir_slack_DKK" in df_cap_sens.columns:
         ax2_twin = ax2.twinx()
-        delta_vals = df_cap_sens["total_ir_slack_DKK"].fillna(0.0).values
+        delta_vals = df_cap_sens["total_ir_slack_DKK"].values
         ax2_twin.bar(x, delta_vals, width=0.04, color="#9467bd", alpha=0.4,
                      label=r"Required IR compensation ($\sum_i s_i$)")
         ax2_twin.set_ylabel(r"IR compensation $\sum_i s_i$ (DKK)", color="#9467bd", fontsize=10)
