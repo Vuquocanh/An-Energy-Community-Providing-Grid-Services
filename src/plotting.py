@@ -4,10 +4,10 @@ Every function returns the ``Figure`` and optionally saves it, so the same code 
 script (``python main.py``) and in a notebook (``plot_schedule(results, data);``).
 
 Question 1 (``python main.py --plot-data`` / ``--q1-base`` / ``--q1-sensitivity``)
-    plot_import_vs_cap(res, save_to): import at the connection point of R / I / C against the cap.
+    plot_cost_decomposition(terms, save_to): saving of I and C against R by cost term, and the value of pooling.
+    plot_shift_by_class(shifts, save_to): energy shifted by each load class in R / I / C.
     plot_shift_heatmap(changes, save_to): change of import against R by source and hour, one block per setup.
     plot_day_data(com, save_to): input data of one day - prices, reference load, PV available and cap.
-    plot_internal_price(res, com, save_to): internal price lambda of C against the prices at the meter.
     plot_member_gains(table, save_to): gain of every member from joining C, against R and against I.
     plot_sensitivity(sweeps, base, save_to): the Q1 metrics against each swept contract term, one column per term.
 
@@ -27,7 +27,6 @@ import matplotlib.pyplot as plt
 import numpy as np
 import pandas as pd
 from matplotlib.colors import LinearSegmentedColormap
-from matplotlib.patches import Patch
 
 from .data_loader import CommunityData, InputData
 from .model import Results
@@ -42,6 +41,9 @@ SOURCE_LABEL = {"L1": "Load L1 (c_L 0.25)", "L2": "Load L2 (0.5)", "L3": "Load L
                 "pv": "PV", "battery": "Battery (charge - discharge)", "export / netting": "export / netting"}
 HEAT_ROWS = ("L1", "L2", "L3", "L4", "battery", "pv")
 SWEEP_LABEL = {"beta": "Tariff discount β", "cap_factor": "Cap energy factor f (cap = f*E_R / 24)"}
+COST_TERMS = {"tariff": "tariff", "disutility": "disutility", "penalty": "penalty", "energy": "energy",
+              "pv_cost": "PV cost"}
+CLASS_SLOPE = {"L1": 0.25, "L2": 0.5, "L3": 1.0, "L4": 2.0}      # c_L of the load classes, DKK/kWh
 DIVERGING = LinearSegmentedColormap.from_list("blue_grey_red", ["#2a78d6", "#f0efec", "#e34948"])
 
 
@@ -862,19 +864,61 @@ def plot_q2_indifference_risk(
 
     return _finish(fig, save_to)
 
-def plot_import_vs_cap(res: dict[str, Results], save_to: Path | str | None = None) -> plt.Figure:
-    """Import at the connection point (kW) of every setup in ``res`` against the cap, the exceedance shaded."""
-    fig, ax = plt.subplots(figsize=(10, 4.5))
-    h = res["R"].hourly.index.to_numpy()
-    cap = res["R"].hourly["cap"].to_numpy()
-    for s, r in res.items():
-        imp = r.hourly["import"].to_numpy()
-        ax.step(h, imp, where="mid", color=SETUP_COLOR[s], lw=2, label=s)
-        ax.fill_between(h, cap, imp, where=imp > cap + 1e-6, step="mid", color=SETUP_COLOR[s], alpha=0.25, lw=0)
-    ax.step(h, cap, where="mid", color=INK, lw=1.2, ls="--", label="cap")
-    ax.set(xlabel="hour", ylabel="import (kW)", xticks=range(0, 24, 2))
+def plot_cost_decomposition(terms: pd.DataFrame, save_to: Path | str | None = None) -> plt.Figure:
+    """Saving of I and C against R, J^R - J^X, by cost term and in total (DKK/day; ``terms`` = one row of objective
+    terms per setup R / I / C, as in cost_terms_<day>.csv); > 0: cheaper than R. The arrow under the totals is the
+    value of pooling, J^I - J^C."""
+    saving = terms.loc["R"] - terms.loc[["I", "C"]]
+    keys = [k for k in COST_TERMS if k in terms]
+    labels = [COST_TERMS[k] for k in keys] + ["total"]
+    vals = {s: [saving.loc[s, k] for k in keys] + [saving.loc[s].sum()] for s in ("I", "C")}
+    y = np.arange(len(labels))[::-1].astype(float)          # first term on top, the total at the bottom
+    hb = 0.36
+    fig, ax = plt.subplots(figsize=(8, 4.2))
+    span = max(abs(v) for vs in vals.values() for v in vs)
+    for s, off in (("I", hb / 2), ("C", -hb / 2)):
+        ax.barh(y + off, vals[s], hb, color=SETUP_COLOR[s], label=s)
+        for yy, v in zip(y + off, vals[s]):
+            ax.text(v + np.sign(v or 1) * 0.015 * span, yy, "0" if abs(v) < 0.05 else f"{v:+.1f}".replace("-", "−"),
+                    va="center", ha="left" if v >= 0 else "right", fontsize=8, color=INK)
+    tot_I, tot_C, y_tot = vals["I"][-1], vals["C"][-1], y[-1]
+    ax.annotate("", xy=(tot_C, y_tot - 0.6), xytext=(tot_I, y_tot - 0.6),
+                arrowprops=dict(arrowstyle="<->", color=INK, lw=1))
+    ax.text((tot_I + tot_C) / 2, y_tot - 0.75, f"value of pooling {tot_C - tot_I:.1f}", ha="center", va="top",
+            fontsize=8, color=INK)
+    ax.axhline(y_tot + 0.5, color=GRID, lw=1)
+    ax.axvline(0, color=BASELINE, lw=1)
+    ax.set_yticks(y, labels)
+    ax.set(xlabel="saving against R (DKK/day)", ylim=(y_tot - 1.2, y[0] + 0.6),
+           xlim=(-1.25 * span, 1.25 * span))
     ax.legend(fontsize=9, loc="upper left")
     _style(ax)
+    ax.grid(axis="y", visible=False)
+    ax.grid(axis="x", color=GRID, lw=0.8)
+    return _finish(fig, save_to)
+
+
+def plot_shift_by_class(shifts: pd.DataFrame, save_to: Path | str | None = None) -> plt.Figure:
+    """Energy each load class moves away from its reference profile over the day, sum |l - ref| / 2 (kWh/day), in
+    every setup (``shifts`` = q1.shift_by_class: rows L1-L4, one column per setup), the most flexible class on top."""
+    rows = [k for k in CLASS_SLOPE if k in shifts.index]
+    y = np.arange(len(rows))[::-1].astype(float)
+    hb = 0.8 / len(shifts.columns)
+    top = shifts.loc[rows].to_numpy().max()
+    fig, ax = plt.subplots(figsize=(8, 3.6))
+    for j, s in enumerate(shifts.columns):
+        yy = y + (len(shifts.columns) - 1) / 2 * hb - j * hb
+        v = shifts.loc[rows, s].to_numpy()
+        ax.barh(yy, v, hb, color=SETUP_COLOR[s], label=s)
+        for yj, x in zip(yy, v):
+            if x >= 0.05:
+                ax.text(x + 0.01 * top, yj, f"{x:.1f}", va="center", fontsize=8, color=INK)
+    ax.set_yticks(y, [f"{k} ($c^L$ = {CLASS_SLOPE[k]})" for k in rows])
+    ax.set(xlabel="energy shifted (kWh/day)", xlim=(0, 1.15 * top))
+    ax.legend(fontsize=9, loc="lower right")
+    _style(ax)
+    ax.grid(axis="y", visible=False)
+    ax.grid(axis="x", color=GRID, lw=0.8)
     return _finish(fig, save_to)
 
 
@@ -935,54 +979,45 @@ def plot_day_data(com: CommunityData, save_to: Path | str | None = None) -> plt.
     return _finish(fig, save_to)
 
 
-def plot_internal_price(res: Results, com: CommunityData, save_to: Path | str | None = None) -> plt.Figure:
-    """Internal price lambda_t of C (``res``: the dual of the community balance) against the day-ahead price and
-    the prices at the meter, import below the cap p + (1 - beta) tau_imp and export p - (1 - beta) tau_exp
-    (DKK/kWh); the hours with the import at the cap are shaded."""
-    h = res.hourly
-    hours = h.index.to_numpy()
-    f = 1 - com.contract.tariff_discount_ratio
-    fig, ax = plt.subplots(figsize=(10, 4.5))
-    for t in hours[(h["import"] >= h["cap"] - 1e-6).to_numpy()]:
-        ax.axvspan(t - 0.5, t + 0.5, color=GRID, alpha=0.6, lw=0)
-    ax.step(hours, h["price"], where="mid", color=INK, lw=1.5, label="day-ahead price p")
-    ax.step(hours, h["price"] + f * com.import_tariff, where="mid", color=MUTED, lw=1.2, ls="--",
-            label="import price below the cap")
-    ax.step(hours, h["price"] - f * com.export_tariff, where="mid", color=MUTED, lw=1.2, ls=":",
-            label="export price")
-    ax.step(hours, h["dual_balance"], where="mid", color=SETUP_COLOR["C"], lw=2, label="internal price λ (C)")
-    handles, labels = ax.get_legend_handles_labels()
-    ax.legend(handles + [Patch(color=GRID, alpha=0.6)], labels + ["import at the cap"], fontsize=8, loc="upper left")
-    ax.set(xlabel="Hour", ylabel="Price (DKK/kWh)", xticks=range(0, 24, 2))
-    _style(ax)
-    return _finish(fig, save_to)
-
-
 def plot_member_gains(table: pd.DataFrame, save_to: Path | str | None = None) -> plt.Figure:
-    """Gain of every member from joining C under the dual settlement, against R and against I (DKK/day; ``table`` =
-    q1.settlement), the members in the order of the table (slope class, then assets); > 0: better off in C."""
-    x = np.arange(len(table))
-    w = 0.4
-    fig, ax = plt.subplots(figsize=(10, 4.5))
-    ax.bar(x - w / 2, table["gain_vs_R_DKK"], w, color=SETUP_COLOR["R"], edgecolor=SURFACE, lw=0.8, label="against R")
-    ax.bar(x + w / 2, table["gain_vs_I_DKK"], w, color=SETUP_COLOR["I"], edgecolor=SURFACE, lw=0.8, label="against I")
-    ax.axhline(0, color=BASELINE, lw=1)
-    slope = table["archetype"].str[:2].to_numpy()
-    for k in np.flatnonzero(slope[1:] != slope[:-1]):        # separators between the slope classes
-        ax.axvline(k + 0.5, color=GRID, lw=1)
-    ax.set_xticks(x, table.index, rotation=45, ha="right")
-    ax.set(ylabel="Gain from joining C (DKK/day)")
-    ax.legend(fontsize=9, loc="upper left")
-    _style(ax)
+    """Gain from joining C under the dual settlement by consumer type, against R (left) and against I (right),
+    DKK/day (``table`` = q1.settlement; the mean over the members of a type). Rows: load class L1-L4, columns:
+    assets; blue > 0 (better off in C), red < 0."""
+    assets = {"": "none", "+PV": "PV", "+BAT": "battery", "+PV+BAT": "PV + battery"}
+    kind = pd.DataFrame({"slope": table["archetype"].str[:2], "assets": table["archetype"].str[2:].map(assets)})
+    rows = [k for k in CLASS_SLOPE if k in set(kind["slope"])]
+    cols = [a for a in assets.values() if a in set(kind["assets"])]
+    grids = {ref: kind.assign(g=table[f"gain_vs_{ref}_DKK"]).pivot_table(index="slope", columns="assets", values="g")
+                  .reindex(index=rows, columns=cols) for ref in ("R", "I")}
+    vmax = max(np.nanmax(np.abs(g.to_numpy())) for g in grids.values())
+    fig, axes = plt.subplots(1, 2, figsize=(10, 3.6), layout="constrained")
+    for ax, (ref, g) in zip(axes, grids.items()):
+        im = ax.imshow(g.to_numpy(), cmap=DIVERGING.reversed(), vmin=-vmax, vmax=vmax)
+        for (i, j), v in np.ndenumerate(g.to_numpy()):
+            if np.isfinite(v):
+                ax.text(j, i, f"{v:+.1f}".replace("-", "−"), ha="center", va="center", fontsize=9,
+                        color=SURFACE if abs(v) > 0.6 * vmax else INK)
+        ax.set_xticks(range(len(cols)), cols)
+        ax.set_yticks(range(len(rows)), [f"{k} ($c^L$ = {CLASS_SLOPE[k]})" for k in rows])
+        ax.set_xlabel(f"gain against {ref}")
+        ax.set_xticks(np.arange(-0.5, len(cols)), minor=True)
+        ax.set_yticks(np.arange(-0.5, len(rows)), minor=True)
+        ax.grid(which="minor", color=SURFACE, lw=2)
+        ax.tick_params(which="both", length=0, labelcolor=INK)
+        for spine in ax.spines.values():
+            spine.set_visible(False)
+    fig.colorbar(im, ax=axes.tolist(), label="gain from joining C (DKK/day)", shrink=0.9)
     return _finish(fig, save_to)
 
 
 def plot_sensitivity(sweeps: dict[str, pd.DataFrame], base: dict[str, float],
                      rows: tuple[str, ...] = ("value_DKK", "max_exceedance_kW", "hours_above_cap"),
+                     break_even: pd.DataFrame | None = None,
                      save_to: Path | str | None = None) -> plt.Figure:
     """The Q1 metrics ``rows`` against each swept contract term, one column per term (``sweeps`` = {term:
     q1.sweep(...)}): value of I and C against R (DKK/day, community), max exceedance (kW) and hours above the cap
-    of R, I and C (DSO); the base value of the term (``base``) dashed."""
+    of R, I and C (DSO); the base value of the term (``base``) dashed. ``break_even`` (rows: terms, columns: I, C;
+    q1.break_even) marks where the value crosses zero."""
     spec = {"value_DKK": ("Value against R (DKK/day)", ("I", "C")),
             "max_exceedance_kW": ("Max exceedance (kW)", ("R", "I", "C")),
             "hours_above_cap": ("Hours above the cap", ("R", "I", "C"))}
@@ -998,6 +1033,12 @@ def plot_sensitivity(sweeps: dict[str, pd.DataFrame], base: dict[str, float],
             ax.axvline(base[term], color=INK, lw=1, ls="--", label="base case")
             if col == "value_DKK":
                 ax.axhline(0, color=BASELINE, lw=1)
+                for s in setups if break_even is not None and term in break_even.index else ():
+                    x = break_even.loc[term, s]
+                    if np.isfinite(x):
+                        ax.plot(x, 0, "D", ms=7, mfc=SURFACE, mec=SETUP_COLOR[s], mew=2, zorder=4)
+                        ax.annotate(f"{x:.2f}", (x, 0), xytext=(6, -12), textcoords="offset points", fontsize=8,
+                                    color=SETUP_COLOR[s])
             if j == 0:
                 ax.set_ylabel(ylabel)
             _style(ax)
