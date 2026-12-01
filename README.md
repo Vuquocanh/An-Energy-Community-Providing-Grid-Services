@@ -461,7 +461,9 @@ the budget balance compares the payments collected with the manager's DSO cost; 
 a negative gain against the better of R and I. `q2_3step_summary_<day>.csv` collects them per step.
 
 Time limits: `--q2-time-limit` (BB+IR and soft-IR, default 420 s) and `--sweep-time-limit` (each MILP of the sweep,
+
 default 120 s); `--mip-gap` is the relative MIP gap (default 1e-4).
+
 
 ### 7.2 Question 3: pricing under uncertain preferences (`src/model_q3_sdp.py`, `src/q3_evaluate.py`)
 
