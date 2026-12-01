@@ -15,7 +15,8 @@ def run_q1_checks() -> bool:
     """Check R, I and C on the base community; print PASS/FAIL per check and return True if all pass.
 
     R against the reference values of dso_contract_params.json (cost, d1-d7), the limit cases
-    (joint model = member by member; I with beta = 0 and no cap = R), the exceedance variables,
+    (joint model = member by member; I with beta = 0 and no cap = R; C with beta = 0 and no cap <= R, by the value
+    of netting behind the shared meter), the exceedance variables,
     the balance at the community meter, C <= I, the 18 hours at the cap on d1 (assignment text), and the
     manager's surplus in the settlement of C = the cap rent (complementary slackness).
     """
@@ -48,6 +49,10 @@ def run_q1_checks() -> bool:
     I0 = solve(replace(com, contract=loose), "I")
     check("I with beta = 0 and no cap = R", abs(I0.objective - R.objective) < TOL,
           f"{I0.objective:.4f} vs {R.objective:.4f}")
+    C0 = solve(replace(com, contract=replace(loose, capacity_limit_kW=c.capacity_limit_kW * 1e6)), "C")
+    check("C with beta = 0 and no cap <= R (the shared meter still nets the members' flows)",
+          C0.objective <= R.objective + TOL,
+          f"{C0.objective:.2f} vs {R.objective:.2f} DKK, netting worth {R.objective - C0.objective:.2f}")
     cap_i = np.concatenate([c.individual_capacity_limit_kW[i] for i in com.member_ids])
     gap = np.abs(I.members["exceedance"] - np.maximum(I.members["import"] - cap_i, 0)).max()
     check("I exceedance = max(0, import - own cap)", gap < TOL, f"max gap {gap:.1e}")
