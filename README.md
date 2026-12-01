@@ -74,6 +74,10 @@ src/
   validation.py                Validation checks of Question 1 (python main.py --verify) and of Question 2 (run_q2_validation_pipeline, called by python main.py --q2)
   scenario_generation.py       Question 3: independent preference scenarios per member, merged into joint scenarios (numpy only)
 data/
+  q3_scenarios.py              Question 3: the starter's theta draws turned into full communities (reference profile, bounds and daily minimum recomputed; contract unchanged), the scenario sets with their seeds, validation checks
+  model_q3_sdp.py              Question 3: SDPModel(DynamicPricingModel), the pricing MILP with N scenario copies of the members' KKT systems and one price vector; modes BB / soft_ir; expected cost, chance constraint on the cap (joint or hourly) and CVaR objective; warm start from a price vector
+  q3_evaluate.py               Question 3: evaluation of a price vector on a scenario (members re-solved at fixed prices, meter, DSO bill, payments, budget, IR against min(R, I) of that scenario), with the optimistic / pessimistic readings of the members' best-response sets
+  q3.py, plotting_q3.py        Question 3 experiments (run_q3_base, run_q3_eps) and figures (run_q3_figures)
   appliance_params.json        SHARED catalogue (Assignment 1 format): the loads FL_L1-FL_L4 (linear disutility 0.25-2.0 DKK/kWh), PV_01_S, BAT_01_S
   bus_params.json              SHARED connection point: day-1 prices and the grid tariffs (unchanged from Assignment 1)
   weekly_profiles.json         Seven days d1-d7 of prices, PV availability ratios and reference load factors
@@ -82,7 +86,7 @@ data/
   preference_uncertainty_params.json   Question 3: uncertainty about the members' preference parameters
   community_base_case.png/.svg, setup_R.png/.svg, setup_I.png/.svg   Figures 1-3 of the assignment (reference, individual contracts, community contract; schematic)
   fig_q3_scenarios.png/.svg    Figure 4 of the assignment (how the scenarios of Question 3 are generated)
-results/                       Written by the code (git-ignored): q1_base/, q1_sensitivity/, data/, base/q2/ (Section 7)
+results/                       Written by the code (git-ignored): q1_base/, q1_sensitivity/, data/, base/q2/, base/q3/ (Section 7)
 requirements.txt, environment.yaml, .gitignore
 diagnose_q2_ir.py, verify_q2_repaired.py   Standalone Question 2 diagnostics (when BB+IR is infeasible or the MILP does not finish)
 ```
@@ -413,6 +417,9 @@ A model built on the class that has integer variables gets the same tables, with
 | `python main.py --q1-sensitivity` | Question 1: sweeps of the discount beta and of the cap factor f (cap = f E_R / 24), one at a time, the other at its base value (d1; values in `q1.SWEEPS`) | `results/q1_sensitivity/`: `sweep_beta.csv`, `sweep_cap_factor.csv` (the metrics of R, I and C for every value), `fig_sensitivity.png` (the cap: value and max exceedance), `fig_sensitivity_full.png` (both terms, all three metrics) |
 | `python main.py --q2` (`--day d1`) | Question 2: the mandatory decomposition cap_only -> BB -> BB+IR (-> soft IR, extended), the Q2 validation and the figures (Section 7.1) | `results/base/q2/`: `q2_3step_summary_<day>.csv`, `q2_indifference_analysis_<day>.csv`, `q2_fig1_posted_prices_<day>.png`, `q2_fig2_3step_decomposition_<day>.png`, `q2_fig3_member_gains_<day>.png`, `q2_fig3b_member_gains_soft_ir_<day>.png`, `q2_fig5_indifference_risk_<day>.png`, and per benchmark / step `base_<day>_<step>_hourly.csv`, `_members.csv`, `_member_costs.csv`, `_summary.txt` |
 | `python main.py --q2-sweep` | Question 2: contract-cap sensitivity of the pricing model (`--sweep-time-limit` per MILP) | `results/base/q2/`: `q2_cap_sensitivity_sweep_<day>.csv`, `q2_fig4_cap_sensitivity_<day>.png` |
+| `python main.py --q3-base` (`--q3-n 5 10`, `--q3-time-limit`, `--mip-gap`) | Question 3: DP at theta = 1 against SDP^E, SDP^CC (eps = 0.1, joint), SDP^CVaR (beta 0.9, gamma 0.5) and SDP^E with soft IR in expectation, at every N; every price vector evaluated on the same 100 out-of-sample days in the optimistic and the pessimistic reading | `results/base/q3/`: `q3_base_models.csv` (in-sample objective, violations, size, time, gap), `q3_base_summary.csv` (realised cost, violation frequency, exceedance, budget, IR, VSS per model and reading), `q3_base_prices.json`, `q3_base_oos_<model>_N<N>_<reading>.csv`, `q3_base_insample_<model>_N<N>.csv`, `q3_base_members_<model>_N<N>.csv`, the scenario sets `q3_scenarios_<set>.csv` and `q3_scenarios_seeds.json` |
+| `python main.py --q3-eps` (`--q3-n 5`) | Question 3: the eps frontier of SDP^CC at N = `--q3-n[0]`, eps in {0, 0.2, 0.4, 0.6}, joint and hourly, warm-started from the SDP^CVaR prices of `--q3-base` | `results/base/q3/`: `q3_eps_models.csv`, `q3_eps_summary.csv`, `q3_eps_prices.json`, `q3_eps_oos_<...>.csv` |
+| `python main.py --q3-figures` | Question 3 figures from the CSVs above (runs that closed the MIP gap only) and the knife-edge figure of the DP prices on the expected scenario | `results/base/q3/`: `q3_fig1_models_vs_baseline.png`, `q3_fig2_eps_frontier.png`, `q3_fig3_knife_edge.png`, `q3_knife_edge_hourly.csv` |
 
 **Question 1 metrics** (`q1.metrics`), all against R (the members alone, no contract):
 
@@ -436,25 +443,58 @@ The manager posts one internal price `x_t` per hour and the members best-respond
 reformulated as a single MILP:
 
 * each member's lower-level LP is replaced by its complete KKT system, every complementarity is linearised by a
-  Big-M (`--big-m`, DKK/kWh; it must exceed every dual variable), and the meter flows carry an SOS1 so that import
-  and export never overlap;
-* the payment `sum_t x_t q_i,t` is bilinear, so it is replaced by the lower level's dual objective (strong duality);
+  Big-M (`--big-m`, DKK/kWh; it must exceed every dual variable and every primal slack it pairs with), and the
+  meter exceedance is the continuous `e_t >= P_t - cap_t`, `e_t >= 0`, checked a posteriori; `exact_exceedance=True`
+  adds one binary and one SOS1 per hour and forces `e_t = max(0, P_t - cap_t)`;
+* the payment `sum_t x_t n_i,t` is bilinear, so it is replaced by the lower level's dual objective (strong duality);
 * the mandatory decomposition is one `mode` per step (`MODES`): `cap_only` (welfare only) -> `BB` (budget balance:
-  what the manager collects equals its DSO cost) -> `BB_IR` (+ individual rationality: no member worse off than in
-  R). When `BB_IR` is infeasible or the MILP does not finish, `soft_ir` reports the minimum compensation and the
-  blocking members, and `extended` restores IR with lump-sum transfers `delta_i`;
-* `allow_price_discrimination=True` replaces `x_t` by `x_{i,t}`, the counterfactual that prices the cost of uniformity.
+  what the manager collects equals its DSO cost) -> `BB_IR` (+ individual rationality: no member worse off than the
+  better of R and I). When `BB_IR` is infeasible or the MILP does not finish, `soft_ir` reports the penalized slack
+  of the reported incumbent and the blocking members, and `extended` restores IR with lump-sum transfers `delta_i`;
+* `allow_price_discrimination=True` replaces `x_t` by `x_{i,t}`, the counterfactual that prices the cost of uniformity;
+* the price rule is `minmax` by default: after the welfare solve the complementarity binaries are fixed and the
+  objective is preserved within `lex_tol`; two LPs then choose, among the supporting prices, the ones closest to the
+  meter band `[p_t - (1-beta) tau_exp, p_t + (1-beta) tau_imp]` (largest deviation first, then the sum of the
+  deviations). `price_rule='robust'` first maximises the dual margins (strict complementarity) and then applies the
+  band rule.
 
 Every run is checked a posteriori by `DynamicPricingModel.validate_solution` (`src/validation.py`): it re-solves every
 member's LP from scratch and verifies that the reported dispatch is really a best response and that the
-dual-derived payments equal `sum_t x_t q_i,t`. `analyze_indifference_risk` reports, per member, how wide its set of
+dual-derived payments equal `sum_t x_t n_i,t`. `analyze_indifference_risk` reports, per member, how wide its set of
 best responses is at the posted prices (the *indifference* discussion of the question); the manager is optimistic if
 it anticipates one element of that set.
 
 **Question 2 metrics** (`src/metrics.py`, DKK/day): `welfare_recovery` = (Cost_R - Cost_MP) / (Cost_R - Cost_C), in %,
 100 % = the welfare of direct control C; the efficiency cost of a requirement is Cost(step) - Cost(previous step);
 the budget balance compares the payments collected with the manager's DSO cost; the blocking members are those with
-a negative gain against R. `q2_3step_summary_<day>.csv` collects them per step.
+a negative gain against the better of R and I. `q2_3step_summary_<day>.csv` collects them per step.
 
 Time limits: `--q2-time-limit` (BB+IR and soft-IR, default 420 s) and `--sweep-time-limit` (each MILP of the sweep,
-default 60 s); `--mip-gap` is the relative MIP gap (default 1e-4).
+
+default 120 s); `--mip-gap` is the relative MIP gap (default 1e-4).
+
+
+### 7.2 Question 3: pricing under uncertain preferences (`src/model_q3_sdp.py`, `src/q3_evaluate.py`)
+
+The manager posts the 24 prices before the members' preferences are known. `q3_scenarios.scenario_sets` turns the
+starter's draws of the profile exponent theta (uniform on [0.8, 1.2], independent per member, mean 1) into one
+community per scenario (reference profile rho^theta, bounds and daily minimum recomputed, contract unchanged):
+in-sample N = 5 (seed 46755) and N = 10 (46760), out-of-sample 100 (47750); `python -m src.q3_scenarios` runs the
+checks (theta = 1 reproduces the base case, E_min = sum of the reference, theta inside the bounds).
+
+`SDPModel` is `DynamicPricingModel` with one copy of every member's KKT system per scenario (member ids `C1__s3`),
+shared prices, the meter and the DSO cost per scenario, the expected community cost as objective, budget balance and
+(soft) individual rationality in expectation. Variants: `cc_eps` adds the chance constraint on the cap, one binary
+per scenario (`cc_joint=True`, the day) or per scenario and hour; `cvar_beta` / `cvar_gamma` replace the objective by
+(1 - gamma) E + gamma CVaR_beta. `validate_solution` re-solves every scenario's members at the posted prices and checks
+the meter identity, the expectation constraints and the in-sample violation count; with N = 1 and theta = 1 the model
+reproduces `DynamicPricingModel` (same objective and prices).
+
+`q3_evaluate.evaluate_prices` scores a price vector on one scenario without a manager: 16 member LPs at the posted
+prices, meter, DSO bill, payments, budget, IR against min(cost_R, cost_I) of that scenario. Because every
+welfare-optimal price sits on a member's indifference threshold, the best responses are sets, and one price vector
+has several readings: `tie_break="optimistic"` (lowest community cost over the best-response sets, what the pricing
+model assumes), `"pessimistic"` (highest community cost over the best-response sets), `"vertex"` (the solver's). `with_range=True`
+reports the hourly range of the net import. Sizes: 3 336 binaries and about 13 000 constraints per scenario (base
+community); N = 5 solves in minutes at a 0.5 % gap, N = 10 (33 360 binaries) does not close 3 % in an hour, and a
+warm start cannot be carried across N because budget balance in expectation is tied to the scenario set.
