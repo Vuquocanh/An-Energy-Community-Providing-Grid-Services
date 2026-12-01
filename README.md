@@ -427,7 +427,7 @@ A model built on the class that has integer variables gets the same tables, with
 |---|---|---|---|
 | `value_DKK` | DKK/day | community | Cost_R - Cost_X; > 0: the contract is worth signing. value_C - value_I = Cost_I - Cost_C is the value of pooling |
 | `max_exceedance_kW` | kW | DSO | max_t (import_t - cap_t)+ at the connection point |
-| `hours_above_cap` | h | DSO | number of hours with import_t > cap_t |
+| `hours_above_cap` | h | DSO | number of hours with import_t > cap_t (by more than 1 W) |
 
 The metrics table also gives `cost_DKK`, `exceedance_kWh`, `peak_import_kW` and `energy_shifted_kWh` (= sum |l - ref| / 2).
 

@@ -21,7 +21,9 @@ from .model import CommunityModel, Results
 from .plotting import (plot_import_vs_cap, plot_internal_price, plot_member_gains, plot_sensitivity,
                        plot_shift_heatmap)
 
-TOL = 1e-6      # kW: an import above the cap by less than this is counted as at the cap
+TOL = 1e-3      # kW (1 W): an import above the cap by less than this counts as at the cap; well above solver precision 
+#and the rounding of the file's shares (sum 1.000001)
+TOL_DKK = 1e-6
 SETUPS_Q1 = ("R", "I", "C")
 # values of every contract term swept, one term at a time (base: beta 0.75, cap factor 1.3)
 SWEEPS = {
@@ -133,8 +135,8 @@ def settlement(res: dict[str, Results]) -> tuple[pd.DataFrame, dict[str, float]]
     t["cost_I_DKK"] = res["I"].member_costs["total"]
     t["gain_vs_R_DKK"] = t["cost_R_DKK"] - t["cost_C_DKK"]
     t["gain_vs_I_DKK"] = t["cost_I_DKK"] - t["cost_C_DKK"]
-    t["IR_vs_R"] = t["gain_vs_R_DKK"] >= -TOL
-    t["IR_vs_I"] = t["gain_vs_I_DKK"] >= -TOL
+    t["IR_vs_R"] = t["gain_vs_R_DKK"] >= -TOL_DKK
+    t["IR_vs_I"] = t["gain_vs_I_DKK"] >= -TOL_DKK
 
     terms = C.meta["objective_terms"]
     paid = terms["energy"] + terms["tariff"] + terms["penalty"]
