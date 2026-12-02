@@ -417,6 +417,7 @@ A model built on the class that has integer variables gets the same tables, with
 | `python main.py --q1-sensitivity` | Question 1: sweeps of the discount beta and of the cap factor f (cap = f E_R / 24), one at a time, the other at its base value (d1; values in `q1.SWEEPS`) | `results/q1_sensitivity/`: `sweep_beta.csv`, `sweep_cap_factor.csv` (the metrics of R, I and C for every value), `break_even.csv` (the value of the term at which the value of I and of C against R crosses zero, linear interpolation between sweep points), `fig_sensitivity.png` (the cap: value and max exceedance, break-evens marked), `fig_sensitivity_full.png` (both terms, all three metrics) |
 | `python main.py --q2` (`--day d1`) | Question 2: the mandatory decomposition cap_only -> BB -> BB+IR (-> soft IR, extended), the Q2 validation and the figures (Section 7.1) | `results/base/q2/`: `q2_3step_summary_<day>.csv`, `q2_indifference_analysis_<day>.csv`, `q2_fig1_posted_prices_<day>.png`, `q2_fig2_3step_decomposition_<day>.png`, `q2_fig3_member_gains_<day>.png`, `q2_fig3b_member_gains_soft_ir_<day>.png`, `q2_fig5_indifference_risk_<day>.png`, and per benchmark / step `base_<day>_<step>_hourly.csv`, `_members.csv`, `_member_costs.csv`, `_summary.txt` |
 | `python main.py --q2-sweep` | Question 2: contract-cap sensitivity of the pricing model (`--sweep-time-limit` per MILP) | `results/base/q2/`: `q2_cap_sensitivity_sweep_<day>.csv`, `q2_fig4_cap_sensitivity_<day>.png` |
+| `python main.py --q2-card` | Question 1 and Question 2 on one page (the Week-12 insight card, D1): the three Q1 benchmarks and the three Q2 steps on the same yardstick, plus every member's net gain against its outside option `min(R_i, I_i)`; solves R, I, C (LPs) then cap_only, BB and soft-IR (`--q2-time-limit` each) | `results/base/q2/`: `q2_card_gains_<day>.csv` (one row per member), `q2_card_ladder_<day>.csv` (the six costs), `q2_card_<day>.png` |
 | `python main.py --q3-base` (`--q3-n 5 10`, `--q3-time-limit`, `--mip-gap`) | Question 3: DP at theta = 1 against SDP^E, SDP^CC (eps = 0.1, joint), SDP^CVaR (beta 0.9, gamma 0.5) and SDP^E with soft IR in expectation, at every N; every price vector evaluated on the same 100 out-of-sample days in the optimistic and the pessimistic reading | `results/base/q3/`: `q3_base_models.csv` (in-sample objective, violations, size, time, gap), `q3_base_summary.csv` (realised cost, violation frequency, exceedance, budget, IR, VSS per model and reading), `q3_base_prices.json`, `q3_base_oos_<model>_N<N>_<reading>.csv`, `q3_base_insample_<model>_N<N>.csv`, `q3_base_members_<model>_N<N>.csv`, the scenario sets `q3_scenarios_<set>.csv` and `q3_scenarios_seeds.json` |
 | `python main.py --q3-eps` (`--q3-n 5`) | Question 3: the eps frontier of SDP^CC at N = `--q3-n[0]`, eps in {0, 0.2, 0.4, 0.6}, joint and hourly, warm-started from the SDP^CVaR prices of `--q3-base` | `results/base/q3/`: `q3_eps_models.csv`, `q3_eps_summary.csv`, `q3_eps_prices.json`, `q3_eps_oos_<...>.csv` |
 | `python main.py --q3-figures` | Question 3 figures from the CSVs above (runs that closed the MIP gap only) and the knife-edge figure of the DP prices on the expected scenario | `results/base/q3/`: `q3_fig1_models_vs_baseline.png`, `q3_fig2_eps_frontier.png`, `q3_fig3_knife_edge.png`, `q3_knife_edge_hourly.csv` |
@@ -469,10 +470,20 @@ it anticipates one element of that set.
 the budget balance compares the payments collected with the manager's DSO cost; the blocking members are those with
 a negative gain against the better of R and I. `q2_3step_summary_<day>.csv` collects them per step.
 
+**The Q1+Q2 card** (`python main.py --q2-card`; `metrics.build_q1_q2_gains`, `plotting.plot_q1_q2_card`): the three
+Q1 benchmarks and the three Q2 steps on one yardstick. Model C's member bill is its dual settlement
+`sum_t lambda_t q_i,t` (plus the member's own disutility and PV cost), so the allocation of the ideal benchmark is
+directly comparable with the allocation of the posted price; every member is measured against the same outside
+option `min(R_i, I_i)`, the benchmark the individual-rationality requirement uses. The left panel is the cost ladder
+R -> I -> C -> cap only -> + BB -> + BB + IR (with the value of the contract and the cost of each requirement), the
+right panel is the member-by-member net gain under C, under BB and after the cheapest compensation — the figure of
+the Week-12 insight card, and a one-page summary of the Q1 and Q2 sections of the report. It writes
+`q2_card_gains_<day>.csv` (one row per member, with the outside option and the three costs) and
+`q2_card_ladder_<day>.csv` (the six costs), so the figure can be redrawn without re-solving:
+`plot_q1_q2_card(ladder, gains, save_to=...)`.
+
 Time limits: `--q2-time-limit` (BB+IR and soft-IR, default 420 s) and `--sweep-time-limit` (each MILP of the sweep,
-
 default 120 s); `--mip-gap` is the relative MIP gap (default 1e-4).
-
 
 ### 7.2 Question 3: pricing under uncertain preferences (`src/model_q3_sdp.py`, `src/q3_evaluate.py`)
 

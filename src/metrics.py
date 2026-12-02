@@ -73,6 +73,57 @@ def calc_individual_gains(results_pricing: Results, results_benchmark: Results) 
     return df
 
 
+def build_q1_q2_gains(
+    results_C: Results,
+    results_R: Results,
+    results_I: Results,
+    results_cap: Results,
+    results_BB: Results,
+    results_soft: Results,
+) -> pd.DataFrame:
+    """One row per member: its outside option, its cost and its net gain under C, BB and soft-IR.
+
+    The Question-1 and the Question-2 figures are then read on the same yardstick: every member is
+    compared with the same outside option ``min(R_i, I_i)`` (the benchmark the individual-rationality
+    requirement uses), and model C's member cost is the dual settlement ``sum_t lambda_t q_it`` plus
+    the member's own disutility and PV cost, not the pre-settlement cost of ``Results.member_costs``.
+
+    Parameters
+    ----------
+    results_C, results_R, results_I : Results
+        The three Question-1 benchmarks (``CommunityModel`` with setup "C", "R", "I").
+    results_cap, results_BB, results_soft : Results
+        The three Question-2 steps (``DynamicPricingModel`` with mode "cap_only", "BB", "soft_ir").
+
+    Returns
+    -------
+    pd.DataFrame
+        Index = member id; columns ``archetype``, ``outside_option_DKK``, ``cost_C_DKK``,
+        ``gain_C_DKK``, ``cost_BB_DKK``, ``gain_BB_DKK``, ``cost_soft_DKK``, ``ir_slack_DKK``,
+        ``gain_soft_DKK`` (DKK/day; a gain > 0 means better off than standing alone), sorted by
+        ``gain_C_DKK``.
+    """
+    lam = results_C.hourly["dual_balance"].to_numpy(float)
+    net = results_C.members["net"].unstack("member")          # hours x members
+    payment = net.mul(lam, axis=0).sum()                      # sum_t lambda_t q_it, DKK/day
+    cost_C = results_C.member_costs["disutility"] + results_C.member_costs["pv_cost"] + payment
+
+    bench = pd.concat([results_R.member_costs["total"],
+                       results_I.member_costs["total"]], axis=1).min(axis=1)
+
+    df = pd.DataFrame(index=bench.index)
+    df["archetype"] = results_BB.member_costs["archetype"]
+    df["outside_option_DKK"] = bench
+    df["cost_C_DKK"] = cost_C
+    df["cost_BB_DKK"] = results_BB.member_costs["total_cost"]
+    df["cost_soft_DKK"] = results_soft.member_costs["total_cost"]
+    df["ir_slack_DKK"] = results_soft.member_costs["ir_slack"]
+    df["gain_C_DKK"] = bench - df["cost_C_DKK"]
+    df["gain_BB_DKK"] = bench - df["cost_BB_DKK"]
+    df["gain_soft_DKK"] = bench - df["cost_soft_DKK"]
+    return df.sort_values("gain_C_DKK")
+
+
 def identify_blocking_members(results: Results, threshold: float = 1e-4) -> pd.DataFrame:
     """Members that prevent hard IR: their required compensation (> threshold), by archetype.
 

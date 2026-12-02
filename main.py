@@ -32,6 +32,7 @@ import pandas as pd
 from gurobipy import GRB
 
 from src.metrics import (
+    build_q1_q2_gains,
     calc_budget_balance_summary,
     calc_efficiency_cost,
     calc_welfare_recovery_ratio,
@@ -42,6 +43,7 @@ from src.model import CommunityModel
 from src.model_q2_pricing import DynamicPricingModel, NoPricingSolution
 from src.plotting import (
     plot_day_data,
+    plot_q1_q2_card,
     plot_q2_3step_decomposition,
     plot_q2_cap_sensitivity,
     plot_q2_indifference_risk,
@@ -340,6 +342,60 @@ def run_q2_sensitivity_sweep(community_name: str = "base", day: str = "d1",
 #---------------q2 END----------------
 
 
+def run_q2_card(community_name: str = "base", day: str = "d1", time_limit: float = 420.0,
+                big_m: float = 25.0, mip_gap: float = 1e-4) -> None:
+    """Question 1 and Question 2 on one page: the cost ladder and the member-by-member gains.
+
+    The Week-12 insight card (D1 of the Formative assessment 2 plan): the three Question-1
+    benchmarks (R, I, C) against the three Question-2 steps (cap only, + budget balance, + individual
+    rationality relaxed), read on one yardstick — every member is compared with the same outside
+    option min(R_i, I_i), and model C's bill is its dual settlement, so the Q1 and Q2 allocations are
+    comparable.  Writes ``q2_card_gains_<day>.csv`` and ``q2_card_<day>.png`` under
+    ``results/<community>/q2/``.
+    """
+    print("\n" + "=" * 70)
+    print(f" Running the Q1+Q2 insight card ({community_name}, day {day})")
+    print("=" * 70)
+
+    res_dir = RESULTS_DIR / community_name / "q2"
+    res_dir.mkdir(parents=True, exist_ok=True)
+
+    com = load_community(community_name, day=day)
+    res_C = CommunityModel(com, setup="C").build().solve()
+    res_R = CommunityModel(com, setup="R").build().solve()
+    res_I = CommunityModel(com, setup="I").build().solve()
+    benchmarks = _ir_benchmarks(res_R, res_I, com.member_ids)
+    print(f"  R = {res_R.objective:.4f} | I = {res_I.objective:.4f} | C = {res_C.objective:.4f} DKK/day")
+
+    m_cap, res_cap = _build_and_solve(com, "cap_only", None, time_limit, big_m=big_m, mip_gap=mip_gap)
+    m_bb, res_bb = _build_and_solve(com, "BB", benchmarks, time_limit, big_m=big_m, mip_gap=mip_gap)
+    m_soft, res_soft = _build_and_solve(com, "soft_ir", benchmarks, time_limit,
+                                        warm_from=m_bb, mip_focus=1, big_m=big_m, mip_gap=mip_gap)
+    if res_cap is None or res_bb is None or res_soft is None:
+        raise RuntimeError("the Q1+Q2 card needs a solution at each step: check the log")
+
+    gains = build_q1_q2_gains(res_C, res_R, res_I, res_cap, res_bb, res_soft)
+    ladder = {"R": res_R.objective, "I": res_I.objective, "C": res_C.objective,
+              "cap_only": res_cap.objective, "BB": res_bb.objective, "soft_ir": res_soft.objective}
+
+    eta = {k: calc_welfare_recovery_ratio(v, res_C.objective, res_R.objective) for k, v in ladder.items()}
+    print(f"  cap only = {ladder['cap_only']:.2f} (eta = {eta['cap_only']:.2f}%)"
+          f" | + BB = {ladder['BB']:.2f} (+{ladder['BB'] - ladder['cap_only']:.2f}, eta = {eta['BB']:.2f}%)"
+          f" | + IR (soft) = {ladder['soft_ir']:.2f} (+{ladder['soft_ir'] - ladder['BB']:.2f})")
+    n = {k: int((gains[k] < -1e-4).sum()) for k in ("gain_C_DKK", "gain_BB_DKK", "gain_soft_DKK")}
+    print(f"  members below their outside option: C {n['gain_C_DKK']}/{len(gains)}"
+          f" | BB {n['gain_BB_DKK']}/{len(gains)} | with compensation {n['gain_soft_DKK']}/{len(gains)}")
+
+    gains.to_csv(res_dir / f"q2_card_gains_{day}.csv", index_label="member")
+    pd.Series(ladder, name="cost_DKK_per_day").to_csv(res_dir / f"q2_card_ladder_{day}.csv")
+    plot_q1_q2_card(ladder, gains, save_to=res_dir / f"q2_card_{day}.png")
+
+    m_cap.m.dispose()
+    m_bb.m.dispose()
+    m_soft.m.dispose()
+    print(f"[SUCCESS] Q1+Q2 card saved under '{res_dir}'")
+
+
 def main() -> None:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--community", default="base", help=f"base (shipped) or your own params_community_<name>.json; available: {list_communities()}")
@@ -350,6 +406,8 @@ def main() -> None:
     ap.add_argument("--q1-sensitivity", action="store_true", help="Question 1: sweeps of the discount beta and of the cap (d1)")
     ap.add_argument("--q2", action="store_true", help="run Question 2 dynamic pricing models & generate figures")
     ap.add_argument("--q2-sweep", action="store_true", help="run Question 2 contract-cap sensitivity sweep & generate figure")
+    ap.add_argument("--q2-card", action="store_true",
+                    help="Question 1 + Question 2 on one page (insight card D1): the cost ladder and the member gains")
     ap.add_argument("--q2-time-limit", type=float, default=420, help="time limit (s) of each BB+IR / soft-IR MILP")
     ap.add_argument("--q3-base", action="store_true", help="Question 3: DP vs SDP^E / SDP^CC / SDP^CVaR at N = 5 and 10, evaluated on 100 out-of-sample days")
     ap.add_argument("--q3-eps", action="store_true", help="Question 3: the eps frontier of SDP^CC at N = --q3-n[0] (default 5) (joint and hourly)")
@@ -393,6 +451,10 @@ def main() -> None:
     if args.q2_sweep:
         run_q2_sensitivity_sweep(args.community, args.day, time_limit=args.sweep_time_limit,
                                  big_m=args.big_m, mip_gap=args.mip_gap)
+
+    if args.q2_card:
+        run_q2_card(args.community, args.day, time_limit=args.q2_time_limit,
+                    big_m=args.big_m, mip_gap=args.mip_gap)
 
     if args.q3_base:
         from src.q3 import run_q3_base

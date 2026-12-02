@@ -11,9 +11,9 @@ Question 1 (``python main.py --plot-data`` / ``--q1-base`` / ``--q1-sensitivity`
     plot_member_gains(table, save_to): gain of every member from joining C, against R and against I.
     plot_sensitivity(sweeps, base, save_to): the Q1 metrics against each swept contract term, one column per term.
 
-Question 2 (``python main.py --q2`` / ``--q2-sweep``)
+Question 2 (``python main.py --q2`` / ``--q2-sweep`` / ``--q2-card``)
     plot_q2_posted_prices, plot_q2_3step_decomposition, plot_q2_member_gains_and_blocking,
-    plot_q2_cap_sensitivity, plot_q2_indifference_risk.
+    plot_q2_cap_sensitivity, plot_q2_indifference_risk, plot_q1_q2_card.
 
 Question 3 (``python main.py --demo`` and the scenario experiments)
     plot_scenario_comparison, plot_schedule_q3_comparison, plot_duals_q3, plot_q3_emin_sensitivity,
@@ -814,6 +814,120 @@ def plot_q2_cap_sensitivity(
         ax2.legend(lines2 + lines2_t, labels2 + labels2_t, loc="upper right", fontsize=8.5)
     else:
         ax2.legend(loc="upper right", fontsize=8.5)
+
+    return _finish(fig, save_to)
+
+
+def plot_q1_q2_card(
+    ladder: dict[str, float],
+    gains: pd.DataFrame,
+    save_to: Path | str | None = None,
+) -> plt.Figure:
+    """Question 1 and Question 2 on one page: what each model costs, and who pays for it.
+
+    Left panel: the community cost of the three Question-1 benchmarks (R, I, C) and of the three
+    Question-2 steps (one price with the cap only, + budget balance, + individual rationality
+    relaxed).  The increment between consecutive steps is written on the bar; the bracket from R to
+    C is the value the contract creates; the dotted level is C, which the cap-only price sits on.
+
+    Right panel: every member's net gain against its own outside option min(R_i, I_i), under the
+    dual settlement of C (Question 1) and under the two Question-2 prices, ordered by the gain under
+    C.  The number of members below their outside option is written in the corner: it is the
+    quantity the individual-rationality requirement tries to make zero.
+
+    Use it for an insight card ("Question 1 and Question 2 on the same yardstick") or as the
+    one-page summary of the report: one figure, one claim, the value and its distribution.
+
+    Parameters
+    ----------
+    ladder : dict[str, float]
+        Community cost in DKK/day; keys ``"R"``, ``"I"``, ``"C"``, ``"cap_only"``, ``"BB"``, ``"soft_ir"``.
+    gains : pd.DataFrame
+        Index = member id; columns ``archetype``, ``gain_C_DKK``, ``gain_BB_DKK``, ``gain_soft_DKK``
+        (net gain against the member's outside option, DKK/day, > 0 = better off than standing
+        alone).  Build it with ``metrics.build_q1_q2_gains``.
+    """
+    miss = [k for k in ("R", "I", "C", "cap_only", "BB", "soft_ir") if k not in ladder]
+    if miss:
+        raise KeyError(f"ladder is missing {miss}")
+    for col in ("gain_C_DKK", "gain_BB_DKK", "gain_soft_DKK"):
+        if col not in gains.columns:
+            raise KeyError(f"gains is missing the column {col!r}")
+
+    df = gains.sort_values("gain_C_DKK")
+    n_c = int((df["gain_C_DKK"] < -1e-4).sum())
+    n_bb = int((df["gain_BB_DKK"] < -1e-4).sum())
+    n_soft = int((df["gain_soft_DKK"] < -1e-4).sum())
+
+    fig, (ax1, ax2) = plt.subplots(1, 2, figsize=(13.6, 5.6), dpi=150, layout="constrained",
+                                   gridspec_kw={"width_ratios": [1.0, 1.32]})
+
+    # ---------------------------------------------------------------- left: the ladder
+    vals = [ladder["R"], ladder["I"], ladder["C"], ladder["cap_only"], ladder["BB"], ladder["soft_ir"]]
+    names = ["R\nno contract", "I\nindividual", "C\ndirect", "cap\nonly", "+ BB", "+ BB\n+ IR"]
+    colors = [SETUP_COLOR["R"], SETUP_COLOR["I"], SETUP_COLOR["C"], "#86b6ef", "#1f77b4", "#9467bd"]
+    lo, hi = 344.0, 500.0
+
+    ax1.axvspan(-0.5, 2.5, color="#eef4fa", zorder=0)
+    ax1.axvspan(2.5, 5.5, color="#f7f1fb", zorder=0)
+    ax1.text(1.0, hi - 3, "Question 1 benchmarks", ha="center", va="top", fontsize=7.8, color="#4a6f8f")
+    ax1.text(4.0, hi - 3, "Question 2: one uniform price", ha="center", va="top", fontsize=7.8, color="#7b5a8f")
+
+    bars = ax1.bar(range(6), vals, color=colors, edgecolor=INK, linewidth=0.6, width=0.62, zorder=3)
+    for k, (b, v) in enumerate(zip(bars, vals)):
+        if k <= 2:                              # absolute levels of the Q1 benchmarks
+            ax1.annotate(f"{v:.2f}", xy=(b.get_x() + b.get_width() / 2, v), xytext=(0, 3),
+                         textcoords="offset points", ha="center", va="bottom",
+                         fontsize=8.0, fontweight="bold")
+    # the Q2 steps all start from C: label the increments only
+    ax1.annotate("$\\pm$0.00" if abs(vals[3] - vals[2]) < 5e-3 else f"{vals[3] - vals[2]:+.2f}",
+                 xy=(3, vals[3]), xytext=(0, 3), textcoords="offset points", ha="center",
+                 va="bottom", fontsize=8.0, color="#1f77b4", fontweight="bold")
+    ax1.annotate(f"+{vals[4] - vals[3]:.2f}", xy=(4, vals[4]), xytext=(0, 3),
+                 textcoords="offset points", ha="center", va="bottom", fontsize=8.0,
+                 color="#1f77b4", fontweight="bold")
+    ax1.annotate(f"+{vals[5] - vals[4]:.2f}", xy=(5, vals[5]), xytext=(0, 3),
+                 textcoords="offset points", ha="center", va="bottom", fontsize=8.0,
+                 color="#9467bd", fontweight="bold")
+
+    ax1.annotate("", xy=(1.55, vals[0]), xytext=(1.55, vals[2]),
+                 arrowprops=dict(arrowstyle="<->", color="#1e8449", lw=1.1))
+    ax1.text(1.62, (vals[0] + vals[2]) / 2 + 2, f"the contract creates\n{vals[0] - vals[2]:.1f} DKK/day",
+             fontsize=7.2, color="#1e8449", va="center", ha="left")
+    ax1.axhline(vals[2], color=SETUP_COLOR["C"], linestyle=":", linewidth=1.0, zorder=2)
+
+    ax1.set_ylim(lo, hi)
+    ax1.set_xticks(range(6))
+    ax1.set_xticklabels(names, fontsize=7.2)
+    ax1.set_ylabel("Cost of the community (DKK/day)")
+    ax1.set_title("What the contract, the price and the promise each cost", fontsize=9.6,
+                  fontweight="bold", loc="left", pad=8)
+    _style(ax1)
+
+    # ---------------------------------------------------------------- right: who gains
+    idx = np.arange(len(df))
+    w = 0.26
+    ax2.bar(idx - w, df["gain_C_DKK"], w, color=SETUP_COLOR["C"],
+            label="direct control C, dual settlement (Q1)")
+    ax2.bar(idx, df["gain_BB_DKK"], w, color="#1f77b4", label="one price + budget balance (Q2)")
+    ax2.bar(idx + w, df["gain_soft_DKK"], w, color="#9467bd",
+            label="residual shortfall with the cheapest compensation (Q2)")
+    ax2.axhline(0, color=INK, linewidth=0.9)
+    ax2.set_xticks(idx)
+    ax2.set_xticklabels([f"{m} ({df['archetype'].iloc[k]})" for k, m in enumerate(df.index)],
+                        rotation=55, ha="right", fontsize=6.6)
+    ax2.set_ylabel("net gain vs. own outside option $\\min(R_i,I_i)$  (DKK/day)")
+    ax2.set_title("The price keeps the losers of C: the allocation is not what it fixes",
+                  fontsize=9.6, fontweight="bold", loc="left", pad=8)
+    ax2.legend(fontsize=7.2, loc="lower right", framealpha=0.95)
+    ymin = float(df[["gain_C_DKK", "gain_BB_DKK", "gain_soft_DKK"]].min().min())
+    ymax = float(df[["gain_C_DKK", "gain_BB_DKK", "gain_soft_DKK"]].max().max())
+    ax2.set_ylim(ymin - 3.5, ymax + 6.5)
+    ax2.text(0.02, 0.97, f"worse off than standing alone:  C {n_c}/{len(df)}  ·  "
+                         f"BB {n_bb}/{len(df)}  ·  with compensation {n_soft}/{len(df)}",
+             transform=ax2.transAxes, fontsize=7.6, va="top", ha="left",
+             bbox=dict(boxstyle="round,pad=0.3", fc="white", ec="0.65", alpha=0.95))
+    _style(ax2)
 
     return _finish(fig, save_to)
 
