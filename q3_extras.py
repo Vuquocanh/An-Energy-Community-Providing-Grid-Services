@@ -12,8 +12,6 @@ does not produce. Every command reads ``results/<community>/q3/q3_base_prices.js
 Outputs go to the same folder under new names (``q3_extra_*``); only ``softir`` writes the two ``*_softIR_N5_long.csv``
 files the report cites. Nothing written by ``--q3-base`` / ``--q3-eps`` is overwritten.
 
-AI use: drafted with Claude (Anthropic) from the group's exploratory scripts; run and checked by the authors against
-the numbers of the report.
 """
 from __future__ import annotations
 
