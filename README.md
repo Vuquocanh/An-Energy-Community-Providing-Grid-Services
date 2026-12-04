@@ -86,7 +86,7 @@ data/
   preference_uncertainty_params.json   Question 3: uncertainty about the members' preference parameters
   community_base_case.png/.svg, setup_R.png/.svg, setup_I.png/.svg   Figures 1-3 of the assignment (reference, individual contracts, community contract; schematic)
   fig_q3_scenarios.png/.svg    Figure 4 of the assignment (how the scenarios of Question 3 are generated)
-results/                       Written by the code (git-ignored): q1_base/, q1_sensitivity/, data/, base/q2/, base/q3/ (Section 7)
+results/                       Written by the code (git-ignored): q1_base/, q1_sensitivity/, data/, base/q2/, base/q3/ (Section 7); the Question 3 files behind the report are committed in base/q3/ (N-study tables with the suffix _N2_N3_N5, N = 10 tables with _N5_N10)
 requirements.txt, environment.yaml, .gitignore
 diagnose_q2_ir.py, verify_q2_repaired.py   Standalone Question 2 diagnostics (when BB+IR is infeasible or the MILP does not finish)
 ```
@@ -420,7 +420,10 @@ A model built on the class that has integer variables gets the same tables, with
 | `python main.py --q2-card` | Question 1 and Question 2 on one page (the Week-12 insight card, D1): the three Q1 benchmarks and the three Q2 steps on the same yardstick, plus every member's net gain against its outside option `min(R_i, I_i)`; solves R, I, C (LPs) then cap_only, BB and soft-IR (`--q2-time-limit` each) | `results/base/q2/`: `q2_card_gains_<day>.csv` (one row per member), `q2_card_ladder_<day>.csv` (the six costs), `q2_card_<day>.png` |
 | `python main.py --q3-base` (`--q3-n 5 10`, `--q3-time-limit`, `--mip-gap`) | Question 3: DP at theta = 1 against SDP^E, SDP^CC (eps = 0.1, joint), SDP^CVaR (beta 0.9, gamma 0.5) and SDP^E with soft IR in expectation, at every N; every price vector evaluated on the same 100 out-of-sample days in the optimistic and the pessimistic reading | `results/base/q3/`: `q3_base_models.csv` (in-sample objective, violations, size, time, gap), `q3_base_summary.csv` (realised cost, violation frequency, exceedance, budget, IR, VSS per model and reading), `q3_base_prices.json`, `q3_base_oos_<model>_N<N>_<reading>.csv`, `q3_base_insample_<model>_N<N>.csv`, `q3_base_members_<model>_N<N>.csv`, the scenario sets `q3_scenarios_<set>.csv` and `q3_scenarios_seeds.json` |
 | `python main.py --q3-eps` (`--q3-n 5`) | Question 3: the eps frontier of SDP^CC at N = `--q3-n[0]`, eps in {0, 0.2, 0.4, 0.6}, joint and hourly, warm-started from the SDP^CVaR prices of `--q3-base` | `results/base/q3/`: `q3_eps_models.csv`, `q3_eps_summary.csv`, `q3_eps_prices.json`, `q3_eps_oos_<...>.csv` |
-| `python main.py --q3-figures` | Question 3 figures from the CSVs above (runs that closed the MIP gap only) and the knife-edge figure of the DP prices on the expected scenario | `results/base/q3/`: `q3_fig1_models_vs_baseline.png`, `q3_fig2_eps_frontier.png`, `q3_fig3_knife_edge.png`, `q3_knife_edge_hourly.csv` |
+| `python main.py --q3-figures` | Question 3 figures from the CSVs above (runs that closed the MIP gap only) and the knife-edge figure of the DP prices on the expected scenario | `results/base/q3/`: `q3_fig1_models_vs_baseline.pdf/.png`, `q3_fig3_knife_edge.pdf/.png` (the two figures of the report), `q3_fig2_eps_frontier.png` (not used in the report), `q3_knife_edge_hourly.csv`, `q3_knife_edge_hourly_pessimistic.csv` |
+| `python q3_extras.py robust` | Question 3: the robust price rule (margins on the active multipliers, capped at 0.10 DKK/kWh) against the minmax rule on the expected day, optimistic and pessimistic reading; run `--q3-base` first | `results/base/q3/q3_extra_robust.json` |
+| `python q3_extras.py cross --n 10` | Question 3: every price vector saved by `--q3-base` evaluated on the in-sample set of size `--n`, optimistic reading; run `--q3-base` first | `results/base/q3/q3_extra_prices_on_in_<n>.csv` |
+| `python q3_extras.py softir` | Question 3: SDP^E with soft IR in expectation at N = 5 with a 7 200 s limit, started from the SDP^CVaR prices of `--q3-base` (about 2 hours) | `results/base/q3/q3_base_models_SDP_E_softIR_N5_long.csv`, `q3_base_members_SDP_E_softIR_N5_long.csv` |
 
 **Question 1 metrics** (`q1.metrics`), all against R (the members alone, no contract):
 
@@ -490,8 +493,9 @@ default 120 s); `--mip-gap` is the relative MIP gap (default 1e-4).
 The manager posts the 24 prices before the members' preferences are known. `q3_scenarios.scenario_sets` turns the
 starter's draws of the profile exponent theta (uniform on [0.8, 1.2], independent per member, mean 1) into one
 community per scenario (reference profile rho^theta, bounds and daily minimum recomputed, contract unchanged):
-in-sample N = 5 (seed 46755) and N = 10 (46760), out-of-sample 100 (47750); `python -m src.q3_scenarios` runs the
-checks (theta = 1 reproduces the base case, E_min = sum of the reference, theta inside the bounds).
+in-sample sets of size N with seed 46750 + N (N = 2, 3, 5 and 10 in the report), out-of-sample 100 (47750); 
+`python -m src.q3_scenarios` runs the checks (theta = 1 reproduces the base case, E_min = sum of the reference, 
+theta inside the bounds).
 
 `SDPModel` is `DynamicPricingModel` with one copy of every member's KKT system per scenario (member ids `C1__s3`),
 shared prices, the meter and the DSO cost per scenario, the expected community cost as objective, budget balance and
@@ -509,3 +513,18 @@ model assumes), `"pessimistic"` (highest community cost over the best-response s
 reports the hourly range of the net import. Sizes: 3 336 binaries and about 13 000 constraints per scenario (base
 community); N = 5 solves in minutes at a 0.5 % gap, N = 10 (33 360 binaries) does not close 3 % in an hour, and a
 warm start cannot be carried across N because budget balance in expectation is tied to the scenario set.
+
+**Runs behind Section 3 of the report** (Gurobi 13.0.3, MacBook Pro M1 Pro, 8 cores; MIP gap 0.5 %). Every `--q3-base`
+run overwrites `results/base/q3/q3_base_*`: copy the folder before starting the next one.
+
+| run | command | time |
+|---|---|---|
+| reference, N = 5 | `python main.py --q3-base --q3-n 5 --mip-gap 5e-3` | about 35 min |
+| N study (N = 2, 3, 5) | `python main.py --q3-base --q3-n 2 3 5 --mip-gap 5e-3 --q3-time-limit 600` | about 1 hour |
+| N = 10 (does not converge) | `python main.py --q3-base --q3-n 5 10 --mip-gap 5e-3 --q3-time-limit 3600` | several hours |
+| eps frontier | `python main.py --q3-eps --q3-n 5 --mip-gap 5e-3 --q3-time-limit 600` | a few minutes |
+| figures | `python main.py --q3-figures` | seconds |
+| robust rule, other-set evaluation, long soft IR | `python q3_extras.py robust`, `cross --n 10`, `softir` | see the table in Section 7 |
+
+A solve that stops on its time limit returns the best solution found so far, which can differ between machines and
+between warm starts (Section 3.2 of the report: the N = 5 reference and the 600 s N-study run differ for that reason).

@@ -1,0 +1,2 @@
+model,N,eps,cc_joint,cvar_beta,cvar_gamma,n_binaries,n_constraints,status,objective,expected_penalty,in_sample_violations,solve_s,gap,max_price_deviation,cvar,total_ir_slack
+SDP_E_softIR,5,,,,,16680,64537,OPTIMAL,374.5643449355108,8.83757513807357,2,7202.03582475055,0.9641081426030833,1.6849999999999823,,9.857989630381027
